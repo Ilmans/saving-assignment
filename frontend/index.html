@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Tabungan</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style type="text/tailwindcss">
+      @layer components {
+        .field {
+          @apply w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm outline-none transition focus:border-zinc-900;
+        }
+      }
+    </style>
+  </head>
+  <body class="bg-zinc-50 text-zinc-900 antialiased">
+    <main class="mx-auto max-w-md px-4 py-10">
+      <header>
+        <p class="text-sm text-zinc-500">Saldo</p>
+        <p
+          id="saldo"
+          class="text-4xl font-semibold tracking-tight tabular-nums"
+        >
+          Rp 0
+        </p>
+        <p class="mt-1 text-xs text-zinc-500">
+          <span id="setor" class="font-medium text-emerald-600">Rp 0</span>
+          masuk ·
+          <span id="tarik" class="font-medium text-rose-600">Rp 0</span> keluar
+        </p>
+      </header>
+
+      <!-- Form tambah -->
+      <form
+        id="form"
+        class="mt-6 space-y-2 rounded-xl border border-zinc-200 bg-white p-3"
+      >
+        <div class="grid grid-cols-2 gap-1 rounded-lg bg-zinc-100 p-1 text-sm">
+          <label class="cursor-pointer">
+            <input
+              type="radio"
+              name="type"
+              value="setor"
+              class="peer sr-only"
+              checked
+            />
+            <span
+              class="block rounded-md py-1.5 text-center text-zinc-500 peer-checked:bg-white peer-checked:font-medium peer-checked:text-zinc-900 peer-checked:shadow-sm"
+              >Setor</span
+            >
+          </label>
+          <label class="cursor-pointer">
+            <input
+              type="radio"
+              name="type"
+              value="tarik"
+              class="peer sr-only"
+            />
+            <span
+              class="block rounded-md py-1.5 text-center text-zinc-500 peer-checked:bg-white peer-checked:font-medium peer-checked:text-zinc-900 peer-checked:shadow-sm"
+              >Tarik</span
+            >
+          </label>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2">
+          <input
+            class="field"
+            name="amount"
+            type="number"
+            min="1"
+            step="1"
+            inputmode="numeric"
+            placeholder="Jumlah (Rp)"
+            required
+          />
+          <input class="field" name="date" id="date" type="date" required />
+        </div>
+
+        <input
+          class="field"
+          name="description"
+          type="text"
+          maxlength="150"
+          placeholder="Keterangan"
+          required
+        />
+
+        <p id="msg" class="hidden text-xs text-rose-600"></p>
+
+        <button
+          type="submit"
+          class="w-full rounded-lg bg-zinc-900 py-2 text-sm font-medium text-white transition hover:bg-zinc-700 disabled:opacity-50"
+        >
+          Simpan
+        </button>
+      </form>
+
+      <!-- Riwayat -->
+      <section class="mt-8">
+        <div
+          class="flex items-center justify-between border-b border-zinc-200 pb-2"
+        >
+          <h2 class="text-sm font-semibold">Riwayat</h2>
+          <div class="flex gap-1">
+            <button type="button" data-filter="">Semua</button>
+            <button type="button" data-filter="setor">Setor</button>
+            <button type="button" data-filter="tarik">Tarik</button>
+          </div>
+        </div>
+        <ul id="list" class="divide-y divide-zinc-100"></ul>
+      </section>
+    </main>
+
+    <script>
+      const API_URL = "http://localhost:8000";
+      const LIST_URL = API_URL + "/api/savings"; // GET (semua), POST (tambah)
+      const ITEM_URL = (id) => API_URL + "/api/saving/" + id; // DELETE (hapus)
+
+      const $ = (id) => document.getElementById(id);
+
+      const rupiah = (n) =>
+        new Intl.NumberFormat("id-ID", {
+          style: "currency",
+          currency: "IDR",
+          maximumFractionDigits: 0,
+        }).format(Number(n));
+
+      const tanggal = (d) =>
+        new Date(d + "T00:00:00").toLocaleDateString("id-ID", {
+          day: "numeric",
+          month: "short",
+          year: "numeric",
+        });
+
+      const today = () => {
+        const d = new Date(),
+          p = (n) => String(n).padStart(2, "0");
+        return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+      };
+
+      const esc = (text) => {
+        const div = document.createElement("div");
+        div.textContent = text;
+        return div.innerHTML;
+      };
+
+      async function request(url, options) {
+        let res;
+        try {
+          res = await fetch(url, options);
+        } catch {
+          throw new Error("Tidak bisa terhubung ke server.");
+        }
+
+        const json = await res.json().catch(() => null);
+
+        if (!res.ok || !json?.success) {
+          const firstError = json?.errors && Object.values(json.errors)[0];
+          throw new Error(firstError || json?.message || "Terjadi kesalahan.");
+        }
+        return json.data;
+      }
+
+      const getAll = () => request(LIST_URL);
+
+      const add = (data) =>
+        request(LIST_URL, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(data),
+        });
+
+      const remove = (id) => request(ITEM_URL(id), { method: "DELETE" });
+
+      // ---------- Tampilan ----------
+      let items = [];
+      let filter = "";
+
+      const total = (type) =>
+        items
+          .filter((i) => i.type === type)
+          .reduce((sum, i) => sum + Number(i.amount), 0);
+
+      const row = (i) => {
+        const masuk = i.type === "setor";
+        return `
+        <li class="flex items-center gap-3 py-2.5">
+          <div class="min-w-0 flex-1">
+            <p class="truncate text-sm font-medium">${esc(i.description)}</p>
+            <p class="text-xs text-zinc-400">${tanggal(i.date)}</p>
+          </div>
+          <span class="text-sm font-semibold tabular-nums ${masuk ? "text-emerald-600" : "text-rose-600"}">
+            ${masuk ? "+" : "−"}${rupiah(i.amount)}
+          </span>
+          <button data-id="${i.id}" class="px-1 text-zinc-300 transition hover:text-rose-600" aria-label="Hapus">✕</button>
+        </li>`;
+      };
+
+      function render() {
+        const setor = total("setor");
+        const tarik = total("tarik");
+        $("saldo").textContent = rupiah(setor - tarik);
+        $("setor").textContent = rupiah(setor);
+        $("tarik").textContent = rupiah(tarik);
+
+        const rows = filter ? items.filter((i) => i.type === filter) : items;
+        $("list").innerHTML = rows.length
+          ? rows.map(row).join("")
+          : '<li class="py-10 text-center text-sm text-zinc-400">Belum ada transaksi</li>';
+      }
+
+      function renderTabs() {
+        document.querySelectorAll("[data-filter]").forEach((b) => {
+          const active = b.dataset.filter === filter;
+          b.className =
+            "rounded-md px-2.5 py-1 text-xs font-medium transition " +
+            (active
+              ? "bg-zinc-900 text-white"
+              : "text-zinc-500 hover:text-zinc-900");
+        });
+      }
+
+      function showMessage(text = "") {
+        $("msg").textContent = text;
+        $("msg").classList.toggle("hidden", !text);
+      }
+
+      async function load() {
+        try {
+          items = await getAll();
+          render();
+        } catch (err) {
+          $("list").innerHTML =
+            `<li class="py-10 text-center text-sm text-rose-600">${esc(err.message)}</li>`;
+        }
+      }
+
+      // ---------- Event ----------
+      $("form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const form = e.target;
+        const button = form.querySelector("button[type=submit]");
+
+        const data = Object.fromEntries(new FormData(form));
+        data.amount = Number(data.amount);
+        data.description = data.description.trim();
+
+        button.disabled = true;
+        showMessage();
+
+        try {
+          await add(data);
+          form.amount.value = "";
+          form.description.value = "";
+          await load();
+          form.amount.focus();
+        } catch (err) {
+          showMessage(err.message);
+        } finally {
+          button.disabled = false;
+        }
+      });
+
+      $("list").addEventListener("click", async (e) => {
+        const button = e.target.closest("button[data-id]");
+        if (!button || !confirm("Hapus transaksi ini?")) return;
+
+        try {
+          await remove(button.dataset.id);
+          await load();
+        } catch (err) {
+          showMessage(err.message);
+        }
+      });
+
+      document.querySelectorAll("[data-filter]").forEach((b) => {
+        b.addEventListener("click", () => {
+          filter = b.dataset.filter;
+          renderTabs();
+          render();
+        });
+      });
+
+      // -----
+      $("date").value = today();
+      renderTabs();
+      load();
+    </script>
+  </body>
+</html>
